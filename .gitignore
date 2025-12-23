@@ -1,0 +1,35 @@
+## .NET
+bin/
+obj/
+*.user
+*.userosscache
+*.suo
+*.userprefs
+.vs/
+*.rsuser
+
+## Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+build/
+bld/
+
+## NuGet
+*.nupkg
+**/packages/*
+*.nuget.props
+*.nuget.targets
+
+## Rider
+.idea/
+
+## VS Code
+.vscode/
+
+## Mac
+.DS_Store
+
+## Windows
+Thumbs.db

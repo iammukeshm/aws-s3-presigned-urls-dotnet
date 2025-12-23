@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="PresignedUrlDemo.Api/PresignedUrlDemo.Api.csproj" />
+  <Project Path="PresignedUrlDemo.Blazor/PresignedUrlDemo.Blazor.csproj" />
+</Solution>

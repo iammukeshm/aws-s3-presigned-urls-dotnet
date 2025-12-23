@@ -1,0 +1,709 @@
+@page "/"
+@inject HttpClient Http
+
+<h1>S3 Presigned URL Demo</h1>
+
+<div class="bucket-config">
+    <label>Bucket Name:</label>
+    <input type="text" @bind="bucketName" placeholder="my-bucket" />
+</div>
+
+<div class="tabs">
+    <button class="tab @(activeTab == "upload" ? "active" : "")" @onclick="@(() => activeTab = "upload")">
+        Upload Files
+    </button>
+    <button class="tab @(activeTab == "download" ? "active" : "")" @onclick="@(() => activeTab = "download")">
+        Download Files
+    </button>
+</div>
+
+@if (activeTab == "upload")
+{
+    <div class="section">
+        <h2>Upload File to S3</h2>
+
+        <div class="form-group">
+            <label>Select File:</label>
+            <InputFile OnChange="HandleFileSelection" />
+        </div>
+
+        @if (selectedFile != null)
+        {
+            <div class="file-info">
+                <p><strong>Selected:</strong> @selectedFile.Name</p>
+                <p><strong>Size:</strong> @FormatFileSize(selectedFile.Size)</p>
+                <p><strong>Type:</strong> @selectedFile.ContentType</p>
+            </div>
+        }
+
+        <button class="btn-primary" @onclick="UploadFile" disabled="@(selectedFile == null || isUploading)">
+            @if (isUploading)
+            {
+                <span>Uploading... @uploadProgress%</span>
+            }
+            else
+            {
+                <span>Upload to S3</span>
+            }
+        </button>
+    </div>
+
+    @if (uploadedFiles.Count > 0)
+    {
+        <div class="section">
+            <h2>Recently Uploaded</h2>
+            <ul class="file-list">
+                @foreach (var file in uploadedFiles)
+                {
+                    <li>
+                        <div class="file-details">
+                            <span class="file-name">@file.Key</span>
+                            <span class="file-time">@file.UploadedAt.ToString("HH:mm:ss")</span>
+                        </div>
+                        <button class="btn-secondary" @onclick="() => GetDownloadUrl(file.Key)">Get URL</button>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+}
+
+@if (activeTab == "download")
+{
+    <div class="section">
+        <h2>Browse & Download Files</h2>
+
+        <div class="form-group">
+            <label>Prefix (folder path):</label>
+            <input type="text" @bind="prefix" placeholder="uploads/" />
+        </div>
+
+        <button class="btn-primary" @onclick="ListObjects" disabled="@isLoading">
+            @if (isLoading)
+            {
+                <span>Loading...</span>
+            }
+            else
+            {
+                <span>List Files</span>
+            }
+        </button>
+    </div>
+
+    @if (s3Objects.Count > 0)
+    {
+        <div class="section">
+            <h2>Files in Bucket</h2>
+            <table class="file-table">
+                <thead>
+                    <tr>
+                        <th>Key</th>
+                        <th>Size</th>
+                        <th>Last Modified</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var obj in s3Objects)
+                    {
+                        <tr>
+                            <td class="key-cell">@obj.Key</td>
+                            <td>@FormatFileSize(obj.Size)</td>
+                            <td>@obj.LastModified.ToString("yyyy-MM-dd HH:mm")</td>
+                            <td>
+                                <button class="btn-small" @onclick="() => GetDownloadUrl(obj.Key)">Download</button>
+                                <button class="btn-small btn-danger" @onclick="() => GetDeleteUrl(obj.Key)">Delete</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="status @statusClass">
+        @statusMessage
+    </div>
+}
+
+@if (!string.IsNullOrEmpty(generatedUrl))
+{
+    <div class="url-section">
+        <h3>@urlTitle (expires in @urlExpiry minutes)</h3>
+        <textarea readonly>@generatedUrl</textarea>
+        <div class="url-actions">
+            @if (urlType == "download")
+            {
+                <a href="@generatedUrl" target="_blank" class="btn-secondary">Open / Download</a>
+            }
+            else if (urlType == "delete")
+            {
+                <button class="btn-danger" @onclick="ExecuteDelete">Confirm Delete</button>
+            }
+            <button class="btn-secondary" @onclick="CopyToClipboard">Copy URL</button>
+        </div>
+    </div>
+}
+
+<style>
+    .container {
+        max-width: 900px;
+        margin: 0 auto;
+        padding: 20px;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    h1 {
+        color: #232f3e;
+        border-bottom: 3px solid #ff9900;
+        padding-bottom: 10px;
+        margin-bottom: 20px;
+    }
+
+    h2 {
+        color: #232f3e;
+        font-size: 1.3em;
+        margin-bottom: 15px;
+    }
+
+    .bucket-config {
+        background: #232f3e;
+        color: white;
+        padding: 15px 20px;
+        border-radius: 8px;
+        margin-bottom: 20px;
+        display: flex;
+        align-items: center;
+        gap: 15px;
+    }
+
+    .bucket-config label {
+        font-weight: bold;
+    }
+
+    .bucket-config input {
+        flex: 1;
+        padding: 10px;
+        border: none;
+        border-radius: 4px;
+        font-size: 14px;
+    }
+
+    .tabs {
+        display: flex;
+        gap: 5px;
+        margin-bottom: 20px;
+    }
+
+    .tab {
+        padding: 12px 24px;
+        background: #e0e0e0;
+        border: none;
+        border-radius: 8px 8px 0 0;
+        cursor: pointer;
+        font-weight: bold;
+        transition: all 0.2s;
+    }
+
+    .tab:hover {
+        background: #d0d0d0;
+    }
+
+    .tab.active {
+        background: #ff9900;
+        color: #000;
+    }
+
+    .section {
+        background: #f5f5f5;
+        padding: 20px;
+        border-radius: 8px;
+        margin-bottom: 20px;
+    }
+
+    .form-group {
+        margin-bottom: 15px;
+    }
+
+    .form-group label {
+        display: block;
+        margin-bottom: 5px;
+        font-weight: bold;
+    }
+
+    .form-group input[type="text"] {
+        width: 100%;
+        padding: 10px;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+        font-size: 14px;
+        box-sizing: border-box;
+    }
+
+    .file-info {
+        background: #fff;
+        padding: 15px;
+        border-radius: 4px;
+        margin: 15px 0;
+        border-left: 4px solid #ff9900;
+    }
+
+    .file-info p {
+        margin: 5px 0;
+    }
+
+    .btn-primary {
+        background: #ff9900;
+        color: #000;
+        border: none;
+        padding: 12px 24px;
+        font-size: 16px;
+        font-weight: bold;
+        border-radius: 4px;
+        cursor: pointer;
+        transition: background 0.2s;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+        background: #e68a00;
+    }
+
+    .btn-primary:disabled {
+        background: #ccc;
+        cursor: not-allowed;
+    }
+
+    .btn-secondary {
+        background: #232f3e;
+        color: #fff;
+        border: none;
+        padding: 10px 20px;
+        border-radius: 4px;
+        cursor: pointer;
+        text-decoration: none;
+        display: inline-block;
+    }
+
+    .btn-secondary:hover {
+        background: #37475a;
+    }
+
+    .btn-small {
+        background: #232f3e;
+        color: #fff;
+        border: none;
+        padding: 6px 12px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 12px;
+        margin-right: 5px;
+    }
+
+    .btn-small:hover {
+        background: #37475a;
+    }
+
+    .btn-danger {
+        background: #dc3545;
+    }
+
+    .btn-danger:hover {
+        background: #c82333;
+    }
+
+    .file-list {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+    }
+
+    .file-list li {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px 15px;
+        background: #fff;
+        border: 1px solid #ddd;
+        margin-bottom: 5px;
+        border-radius: 4px;
+    }
+
+    .file-details {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .file-name {
+        font-family: monospace;
+        font-size: 13px;
+        word-break: break-all;
+    }
+
+    .file-time {
+        font-size: 11px;
+        color: #666;
+    }
+
+    .file-table {
+        width: 100%;
+        border-collapse: collapse;
+        background: #fff;
+        border-radius: 4px;
+        overflow: hidden;
+    }
+
+    .file-table th {
+        background: #232f3e;
+        color: #fff;
+        padding: 12px;
+        text-align: left;
+        font-weight: bold;
+    }
+
+    .file-table td {
+        padding: 12px;
+        border-bottom: 1px solid #ddd;
+    }
+
+    .file-table tr:hover {
+        background: #f9f9f9;
+    }
+
+    .key-cell {
+        font-family: monospace;
+        font-size: 12px;
+        max-width: 300px;
+        word-break: break-all;
+    }
+
+    .status {
+        padding: 15px;
+        border-radius: 4px;
+        margin: 20px 0;
+    }
+
+    .status.success {
+        background: #d4edda;
+        color: #155724;
+        border: 1px solid #c3e6cb;
+    }
+
+    .status.error {
+        background: #f8d7da;
+        color: #721c24;
+        border: 1px solid #f5c6cb;
+    }
+
+    .status.info {
+        background: #d1ecf1;
+        color: #0c5460;
+        border: 1px solid #bee5eb;
+    }
+
+    .url-section {
+        background: #fff3cd;
+        padding: 20px;
+        border-radius: 8px;
+        margin-top: 20px;
+        border: 1px solid #ffc107;
+    }
+
+    .url-section h3 {
+        margin-top: 0;
+        color: #856404;
+    }
+
+    .url-section textarea {
+        width: 100%;
+        height: 80px;
+        font-family: monospace;
+        font-size: 11px;
+        padding: 10px;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+        resize: none;
+        box-sizing: border-box;
+    }
+
+    .url-actions {
+        margin-top: 15px;
+        display: flex;
+        gap: 10px;
+    }
+</style>
+
+@code {
+    private string bucketName = "my-bucket";
+    private string prefix = "";
+    private string activeTab = "upload";
+
+    // Upload state
+    private IBrowserFile? selectedFile;
+    private bool isUploading = false;
+    private int uploadProgress = 0;
+    private List<UploadedFile> uploadedFiles = new();
+
+    // Download/List state
+    private bool isLoading = false;
+    private List<S3ObjectInfo> s3Objects = new();
+
+    // Status
+    private string statusMessage = "";
+    private string statusClass = "";
+
+    // URL display
+    private string generatedUrl = "";
+    private string urlTitle = "";
+    private string urlType = "";
+    private int urlExpiry = 10;
+    private string? pendingDeleteKey;
+
+    private void HandleFileSelection(InputFileChangeEventArgs e)
+    {
+        selectedFile = e.File;
+        statusMessage = "";
+        ClearUrl();
+    }
+
+    private void ClearUrl()
+    {
+        generatedUrl = "";
+        urlTitle = "";
+        urlType = "";
+        pendingDeleteKey = null;
+    }
+
+    private async Task UploadFile()
+    {
+        if (selectedFile == null || string.IsNullOrWhiteSpace(bucketName))
+        {
+            statusMessage = "Please select a file and enter a bucket name.";
+            statusClass = "error";
+            return;
+        }
+
+        isUploading = true;
+        uploadProgress = 0;
+        statusMessage = "Getting presigned URL...";
+        statusClass = "info";
+        ClearUrl();
+        StateHasChanged();
+
+        try
+        {
+            // Step 1: Get presigned URL from our API
+            var key = $"uploads/{Guid.NewGuid()}/{selectedFile.Name}";
+            var response = await Http.GetFromJsonAsync<PresignedUrlResponse>(
+                $"/upload-url?bucket={bucketName}&key={key}&expiresInMinutes=15");
+
+            if (response == null)
+            {
+                throw new Exception("Failed to get presigned URL");
+            }
+
+            statusMessage = "Uploading directly to S3...";
+            uploadProgress = 25;
+            StateHasChanged();
+
+            // Step 2: Upload directly to S3 using the presigned URL
+            using var fileStream = selectedFile.OpenReadStream(maxAllowedSize: 50 * 1024 * 1024);
+            using var content = new StreamContent(fileStream);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(
+                selectedFile.ContentType ?? "application/octet-stream");
+
+            using var s3Client = new HttpClient();
+            var uploadResponse = await s3Client.PutAsync(response.Url, content);
+
+            uploadProgress = 100;
+
+            if (uploadResponse.IsSuccessStatusCode)
+            {
+                statusMessage = $"File uploaded successfully!";
+                statusClass = "success";
+                uploadedFiles.Insert(0, new UploadedFile { Key = key, UploadedAt = DateTime.Now });
+                selectedFile = null;
+            }
+            else
+            {
+                var error = await uploadResponse.Content.ReadAsStringAsync();
+                statusMessage = $"Upload failed: {uploadResponse.StatusCode}";
+                statusClass = "error";
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = $"Error: {ex.Message}";
+            statusClass = "error";
+        }
+        finally
+        {
+            isUploading = false;
+            uploadProgress = 0;
+        }
+    }
+
+    private async Task ListObjects()
+    {
+        if (string.IsNullOrWhiteSpace(bucketName))
+        {
+            statusMessage = "Please enter a bucket name.";
+            statusClass = "error";
+            return;
+        }
+
+        isLoading = true;
+        statusMessage = "";
+        ClearUrl();
+        StateHasChanged();
+
+        try
+        {
+            var url = $"/list-objects?bucket={bucketName}";
+            if (!string.IsNullOrWhiteSpace(prefix))
+            {
+                url += $"&prefix={Uri.EscapeDataString(prefix)}";
+            }
+
+            var objects = await Http.GetFromJsonAsync<List<S3ObjectInfo>>(url);
+            s3Objects = objects ?? new List<S3ObjectInfo>();
+
+            if (s3Objects.Count == 0)
+            {
+                statusMessage = "No files found in the specified path.";
+                statusClass = "info";
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = $"Error listing files: {ex.Message}";
+            statusClass = "error";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task GetDownloadUrl(string key)
+    {
+        try
+        {
+            var response = await Http.GetFromJsonAsync<PresignedUrlResponse>(
+                $"/download-url?bucket={bucketName}&key={key}&expiresInMinutes=10");
+
+            if (response != null)
+            {
+                generatedUrl = response.Url;
+                urlTitle = $"Download URL for {key}";
+                urlType = "download";
+                urlExpiry = 10;
+                statusMessage = "";
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = $"Error: {ex.Message}";
+            statusClass = "error";
+        }
+    }
+
+    private async Task GetDeleteUrl(string key)
+    {
+        try
+        {
+            var response = await Http.GetFromJsonAsync<PresignedUrlResponse>(
+                $"/delete-url?bucket={bucketName}&key={key}&expiresInMinutes=5");
+
+            if (response != null)
+            {
+                generatedUrl = response.Url;
+                urlTitle = $"Delete URL for {key}";
+                urlType = "delete";
+                urlExpiry = 5;
+                pendingDeleteKey = key;
+                statusMessage = "Click 'Confirm Delete' to permanently delete this file.";
+                statusClass = "info";
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = $"Error: {ex.Message}";
+            statusClass = "error";
+        }
+    }
+
+    private async Task ExecuteDelete()
+    {
+        if (string.IsNullOrEmpty(generatedUrl)) return;
+
+        try
+        {
+            using var client = new HttpClient();
+            var response = await client.DeleteAsync(generatedUrl);
+
+            if (response.IsSuccessStatusCode)
+            {
+                statusMessage = $"File deleted successfully!";
+                statusClass = "success";
+                s3Objects.RemoveAll(o => o.Key == pendingDeleteKey);
+                uploadedFiles.RemoveAll(f => f.Key == pendingDeleteKey);
+                ClearUrl();
+            }
+            else
+            {
+                statusMessage = $"Delete failed: {response.StatusCode}";
+                statusClass = "error";
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = $"Error: {ex.Message}";
+            statusClass = "error";
+        }
+    }
+
+    private async Task CopyToClipboard()
+    {
+        // Note: In a real app, use JSInterop to copy to clipboard
+        statusMessage = "URL copied! (Use Ctrl+C in the textarea)";
+        statusClass = "info";
+    }
+
+    private string FormatFileSize(long bytes)
+    {
+        string[] sizes = { "B", "KB", "MB", "GB" };
+        int order = 0;
+        double size = bytes;
+        while (size >= 1024 && order < sizes.Length - 1)
+        {
+            order++;
+            size /= 1024;
+        }
+        return $"{size:0.##} {sizes[order]}";
+    }
+
+    private class PresignedUrlResponse
+    {
+        public string Url { get; set; } = "";
+        public DateTime ExpiresAt { get; set; }
+        public string? Key { get; set; }
+        public string? Method { get; set; }
+    }
+
+    private class S3ObjectInfo
+    {
+        public string Key { get; set; } = "";
+        public long Size { get; set; }
+        public DateTime LastModified { get; set; }
+    }
+
+    private class UploadedFile
+    {
+        public string Key { get; set; } = "";
+        public DateTime UploadedAt { get; set; }
+    }
+}
